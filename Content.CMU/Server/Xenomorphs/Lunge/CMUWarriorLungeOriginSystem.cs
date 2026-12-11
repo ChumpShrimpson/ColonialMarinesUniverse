@@ -14,7 +14,7 @@ public sealed partial class CMUWarriorLungeOriginSystem : EntitySystem
     private const float MaxCorrectionDistance = 1f;
     private static readonly TimeSpan MaxInputAge = TimeSpan.FromMilliseconds(150);
     private static readonly TimeSpan ContactGrace = TimeSpan.FromMilliseconds(300);
-    private const float MaxMovementStep = 0.75f;
+    private const float MaxLaunchDrift = 2f;
 
     [Dependency] private SharedMapSystem _maps = default!;
     [Dependency] private EntityLookupSystem _lookup = default!;
@@ -35,16 +35,26 @@ public sealed partial class CMUWarriorLungeOriginSystem : EntitySystem
     private void OnGetLungeGrace(Entity<LagCompensationComponent> target, ref CMUGetLungeGraceEvent args)
     {
         var transform = Transform(target);
-        if (transform.MapID != args.Aim.MapId ||
+        var live = _transform.GetMapCoordinates(target);
+        if (!live.InRange(args.Aim, MaxLaunchDrift) ||
             (transform.ParentUid != transform.GridUid && transform.ParentUid != transform.MapUid))
             return;
 
+        // A stationary target may have no moves left in the history buffer.
+        if (live.InRange(args.Aim, _lagCompensation.MarginTiles))
+        {
+            args.Pose = _physics.GetPhysicsTransform(target);
+            return;
+        }
+
         // Find the closest recent server pose to the validated aim. Discard history across
         // grid changes or sudden jumps so a teleport cannot leave a grabbable target behind.
-        var cutoff = (_physics.EffectiveCurTime ?? _timing.CurTime) - ContactGrace;
+        var cutoff = _timing.CurTime - ContactGrace;
         var parent = transform.ParentUid;
         var aim = _transform.ToCoordinates(parent, args.Aim).Position;
-        var bestSquared = _lagCompensation.MarginTiles * _lagCompensation.MarginTiles;
+        var marginSquared = _lagCompensation.MarginTiles * _lagCompensation.MarginTiles;
+        var bestSquared = marginSquared;
+        const float maxStep = XenoLungeSystem.MaxMovementStep;
         Vector2? previous = null;
         foreach (var (time, position, angle) in target.Comp.Positions)
         {
@@ -52,10 +62,10 @@ public sealed partial class CMUWarriorLungeOriginSystem : EntitySystem
                 continue;
 
             if (position.EntityId != parent ||
-                previous is { } last && Vector2.DistanceSquared(last, position.Position) > MaxMovementStep * MaxMovementStep)
+                previous is { } last && Vector2.DistanceSquared(last, position.Position) > maxStep * maxStep)
             {
                 args.Pose = null;
-                bestSquared = _lagCompensation.MarginTiles * _lagCompensation.MarginTiles;
+                bestSquared = marginSquared;
             }
 
             previous = position.Position;

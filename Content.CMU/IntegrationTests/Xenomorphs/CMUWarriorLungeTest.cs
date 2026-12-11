@@ -1,8 +1,10 @@
 using System.Numerics;
 using Content.IntegrationTests.Fixtures;
 using Content.Server.Movement.Components;
+using Content.Shared._RMC14.Movement;
 using Content.Shared._RMC14.Xenonids.Lunge;
 using Content.Shared.Movement.Pulling.Components;
+using Content.Shared.Stunnable;
 using Content.Shared.Throwing;
 using Robust.Shared.GameObjects;
 using Robust.Shared.Map;
@@ -211,6 +213,42 @@ public sealed class CMUWarriorLungeTest : GameTest
         });
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task FirstContactStopsFiveTileLungeAtTwoTiles(bool interceptor)
+    {
+        var map = await Pair.CreateTestMap();
+        await Server.WaitAssertion(() =>
+        {
+            var transform = Server.System<SharedTransformSystem>();
+            var origin = map.GridCoords.Offset(new Vector2(0.5f, 0.5f));
+            for (var x = 0; x <= 6; x++)
+                Server.System<SharedMapSystem>().SetTile(map.Grid, new Vector2i(x, 0), map.Tile.Tile);
+            var warrior = SEntMan.SpawnAtPosition("CMXenoWarrior", origin);
+            var selected = SEntMan.SpawnAtPosition("CMMobHuman", origin.Offset(new Vector2(5, 0)));
+            var approaching = interceptor ? SEntMan.SpawnAtPosition("CMMobHuman", origin.Offset(new Vector2(3, 0))) : selected;
+            Lunge(warrior, selected);
+
+            // The first contact occurs well before the aim point. It must resolve
+            // during this solve, without waiting for landing or the rest of the dash.
+            transform.SetCoordinates(warrior, origin.Offset(Vector2.UnitX));
+            transform.SetCoordinates(approaching, origin.Offset(new Vector2(2.8f, 0)));
+            var before = new PhysicsUpdateBeforeSolveEvent(false, 1f / 30f);
+            SEntMan.EventBus.RaiseEvent(EventSource.Local, ref before);
+            transform.SetCoordinates(warrior, origin.Offset(new Vector2(2, 0)));
+            transform.SetCoordinates(approaching, origin.Offset(new Vector2(2.6f, 0)));
+            var after = new PhysicsUpdateAfterSolveEvent(false, 1f / 30f);
+            SEntMan.EventBus.RaiseEvent(EventSource.Local, ref after);
+
+            Assert.That(SEntMan.GetComponent<PullerComponent>(warrior).Pulling, Is.EqualTo(approaching));
+            Assert.That(SEntMan.HasComponent<StunnedComponent>(approaching), Is.True);
+            Assert.That(SEntMan.HasComponent<ThrownItemComponent>(warrior), Is.False);
+            Assert.That(Server.System<SharedPhysicsSystem>().GetMapLinearVelocity(warrior), Is.EqualTo(Vector2.Zero));
+            if (interceptor)
+                Assert.That(SEntMan.HasComponent<StunnedComponent>(selected), Is.False);
+        });
+    }
+
     [TestCase(250, 1.5f, false, false, true)]
     [TestCase(450, 1.5f, false, false, false)]
     [TestCase(250, 2.2f, false, false, false)]
@@ -219,6 +257,8 @@ public sealed class CMUWarriorLungeTest : GameTest
     public async Task GraceRequiresRecentMovementAndClearReach(int ageMs, float distance, bool teleport, bool wall, bool shouldGrab)
     {
         var map = await Pair.CreateTestMap();
+        var session = await Server.AddDummySession();
+        await Pair.RunTicksSync(16);
         await Server.WaitAssertion(() =>
         {
             var transform = Server.System<SharedTransformSystem>();
@@ -230,9 +270,10 @@ public sealed class CMUWarriorLungeTest : GameTest
             var aim = origin.Offset(new Vector2(2f, 0));
             var warrior = SEntMan.SpawnAtPosition("CMXenoWarrior", origin);
             var marine = SEntMan.SpawnAtPosition("CMMobHuman", aim);
-            Lunge(warrior, marine);
+            Server.PlayerMan.SetAttachedEntity(session, warrior);
 
-            // Give the selected marine a known trail ending off the dash line.
+            // The history must already exist at launch. The marine has moved off the
+            // line since the attacking player saw them at the aimed position.
             var live = aim.Offset(new Vector2(0, -distance));
             transform.SetCoordinates(marine, live);
             var history = SEntMan.GetComponent<LagCompensationComponent>(marine).Positions;
@@ -244,6 +285,11 @@ public sealed class CMUWarriorLungeTest : GameTest
                 var time = SGameTiming.CurTime - TimeSpan.FromMilliseconds(ageMs * (1 - fraction));
                 history.Enqueue((time, aim.Offset(new Vector2(0, -distance * fraction)), Angle.Zero));
             }
+            var ticks = (uint) Math.Ceiling(ageMs / SGameTiming.TickPeriod.TotalMilliseconds);
+            Server.System<SharedRMCLagCompensationSystem>().SetLastRealTick(session.UserId, SGameTiming.CurTick - ticks);
+            Lunge(warrior, marine);
+            Assert.That(SEntMan.GetComponent<XenoActiveLungeComponent>(warrior).TargetCoordinates,
+                Is.EqualTo(transform.ToMapCoordinates(aim)));
             if (wall)
                 SEntMan.SpawnAtPosition("CMWallMetal", aim.Offset(-Vector2.UnitY));
 

@@ -81,15 +81,21 @@ public sealed class CMUWarriorLungePredictionTest : GameTest
         }
     }
 
-    [TestCase(0)]
-    [TestCase(100)]
-    [TestCase(167)]
-    [TestCase(233)]
-    public async Task ClientActionReplicatesOneGrabAndLateReportsCannotRestoreIt(int delayMs)
+    [TestCase(3f, 0, false)]
+    [TestCase(2f, 100, true)]
+    [TestCase(2f, 167, true)]
+    [TestCase(2f, 233, true)]
+    [TestCase(2f, 300, true)]
+    [TestCase(4f, 233, true)]
+    [TestCase(4.9f, 200, true)]
+    [TestCase(5f, 0, true)]
+    [TestCase(5f, 167, true)]
+    [TestCase(5f, 300, true)]
+    public async Task ClientActionReplicatesOneGrabAndLateReportsCannotRestoreIt(float distance, int delayMs, bool moving)
     {
         var map = await Pair.CreateTestMap();
         var origin = map.GridCoords.Offset(new Vector2(0.5f, 0.5f));
-        var aim = origin.Offset(new Vector2(delayMs == 0 ? 3 : 2, 0));
+        var aim = origin.Offset(new Vector2(distance, 0));
         var session = ServerSession!;
         var original = session.AttachedEntity;
         EntityUid warrior = default;
@@ -138,7 +144,7 @@ public sealed class CMUWarriorLungePredictionTest : GameTest
             });
             for (var i = 0; i < Pair.SecondsToTicks(0.4f); i++)
             {
-                if (delayMs > 0)
+                if (moving)
                 {
                     await Server.WaitPost(() =>
                     {

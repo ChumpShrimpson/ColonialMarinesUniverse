@@ -58,6 +58,7 @@ public sealed partial class CMUWarriorLungeSystem : EntitySystem
                 continue;
 
             step.Flight = thrown;
+            _lunge.CheckLungeMovement(lunge);
             step.WarriorStart = _physics.GetPhysicsTransform(warrior);
             _nearLunge.Clear();
             // The solver caps each body's translation per substep at max velocity / tick rate.
@@ -98,6 +99,7 @@ public sealed partial class CMUWarriorLungeSystem : EntitySystem
                 continue;
 
             var warriorEnd = _physics.GetPhysicsTransform(warrior);
+            _lunge.CheckLungeMovement(lunge);
             EntityUid? first = null;
             var earliest = float.PositiveInfinity;
             foreach (var (target, start) in step.TargetStarts)
@@ -119,7 +121,7 @@ public sealed partial class CMUWarriorLungeSystem : EntitySystem
 
                 var atHit = new MapCoordinates(Vector2.Lerp(step.Origin.Position, end.Position, fraction), end.MapId);
                 var victimAtHit = new MapCoordinates(Vector2.Lerp(start.Position, targetEnd.Position, fraction), end.MapId);
-                if (!origin.InRange(atHit, lunge.Range) ||
+                if (!XenoLungeSystem.WithinLungeRange(origin, atHit, lunge.Range) ||
                     !_lunge.LungePathClear(step.Origin, atHit, warrior, target) ||
                     !_lunge.LungePathClear(atHit, victimAtHit, warrior, target) ||
                     !_lunge.LungePathClear(end, targetEnd, warrior, target))
@@ -129,8 +131,7 @@ public sealed partial class CMUWarriorLungeSystem : EntitySystem
                 first = target;
             }
 
-            // A real collision always wins. Only the selected enemy can receive a grace
-            // hit, and only while this substep is crossing their recent position.
+            // Physical contact wins immediately, even before reaching the launch-time hitbox.
             var grace = first == null && _net.IsServer && step.TargetStarts.ContainsKey(lunge.Target) &&
                 CanGrabRecentPose(warrior, lunge, step, warriorEnd, end, lastFraction);
             if (grace)
@@ -160,27 +161,22 @@ public sealed partial class CMUWarriorLungeSystem : EntitySystem
         PhysicsTransform warriorEnd, MapCoordinates end, float lastFraction)
     {
         var target = lunge.Target;
-        var origin = lunge.Origin;
-        if (!CanSweepTarget(warrior, target) || !origin.InRange(lunge.TargetCoordinates, lunge.Range))
+        if (lunge.Grace is not { } grace || !CanSweepTarget(warrior, target))
             return false;
 
         var live = _transform.GetMapCoordinates(target);
         if (!end.InRange(live, XenoLungeSystem.GraceReach))
             return false;
 
-        var sample = new CMUGetLungeGraceEvent(lunge.TargetCoordinates);
-        RaiseLocalEvent(target, ref sample);
-        if (sample.Pose is not { } pose)
-            return false;
-
         // Test the original dash against the recorded hitbox without moving either entity.
+        var pose = grace.Pose;
         var fraction = LungeContactFraction(warrior, step.WarriorStart, warriorEnd, target, pose, pose);
         if (!float.IsFinite(fraction) || fraction > lastFraction)
             return false;
 
         var atHit = new MapCoordinates(Vector2.Lerp(step.Origin.Position, end.Position, fraction), end.MapId);
         var recorded = new MapCoordinates(pose.Position, end.MapId);
-        return origin.InRange(atHit, lunge.Range) &&
+        return XenoLungeSystem.WithinLungeRange(lunge.Origin, atHit, lunge.Range) &&
             _lunge.LungePathClear(step.Origin, end, warrior, target) &&
             _lunge.LungePathClear(atHit, recorded, warrior, target) &&
             _lunge.LungePathClear(recorded, live, warrior, target) &&
