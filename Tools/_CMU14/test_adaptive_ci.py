@@ -9,7 +9,6 @@ import re
 import subprocess
 import tempfile
 from types import SimpleNamespace
-from textwrap import dedent
 import unittest
 from unittest.mock import patch
 from ci_selection import may_select, complement
@@ -391,115 +390,6 @@ class AdaptiveCiTests(unittest.TestCase):
                 self.assertEqual(execute(SimpleNamespace(state=directory, unit=False, lane="first")), 1)
             run.assert_not_called()
             self.assertIn("Gameplay setup overran before tests started.", output.getvalue())
-
-    def test_failure_labels_follow_current_verdict_and_clear_only_at_night(self):
-        workflow = Path(".github/workflows/ci-retry-infra.yml").read_text(encoding="utf-8")
-        step = workflow.split('      - name: "Update S: CI Failure label"', 1)[1]
-        script = dedent(step.split("          script: |\n", 1)[1].split("      - name: Retry after", 1)[0])
-        harness = """
-const assert = require('node:assert/strict');
-const reconcile = new (Object.getPrototypeOf(async function() {}).constructor)('github', 'context', 'core', process.argv[1]);
-const source = {id: 7, owner: {login: 'fork'}};
-const pr = {number: 1, state: 'open', base: {ref: 'master'}, head: {ref: 'topic', sha: 'abc', repo: source},
-            labels: [{name: 'S: CI Failure'}]};
-const run = {id: 8, run_attempt: 2, head_repository: source, head_sha: 'abc', head_branch: 'topic',
-             status: 'completed', pull_requests: []};
-async function check(nightly, verdict, expected, {latest = run, open = [pr], current = nightly ? pr : {...pr, labels: []}} = {}) {
-  const writes = [];
-  const github = {paginate: (fn, args) => fn(args), rest: {
-    actions: {listWorkflowRuns: () => ({data: {workflow_runs: [latest]}}),
-      listJobsForWorkflowRunAttempt: ({attempt_number}) => {
-        assert.equal(attempt_number, latest.run_attempt);
-        return [{name: 'Required Checks', conclusion: verdict}];
-      }},
-    pulls: {list: () => open, get: () => ({data: current})},
-    issues: {addLabels: p => writes.push(['add', p.issue_number]),
-             removeLabel: async p => writes.push(['remove', p.issue_number])}
-  }};
-  await reconcile(github, {repo: {}, eventName: nightly ? 'schedule' : 'workflow_run',
-                           payload: nightly ? {} : {workflow_run: run}}, {setFailed: assert.fail});
-  assert.deepEqual(writes, expected);
-}
-(async () => {
-  await check(false, 'failure', [['add', 1]]);
-  await check(false, 'failure', [], {current: pr});
-  await check(false, 'success', []);
-  await check(true, 'success', [['remove', 1]]);
-  await check(true, 'failure', []);
-  await check(true, 'skipped', []);
-  await check(true, 'success', [], {latest: {...run, status: 'in_progress'}});
-  await check(true, 'success', [], {current: {...pr, head: {...pr.head, sha: 'new'}}});
-  await check(true, 'success', [], {open: [{...pr, labels: []}]});
-  const open = [pr, {...pr, number: 2, base: {ref: 'staging'}}];
-  await check(true, 'success', [], {open});
-  await check(true, 'success', [['remove', 1]], {open, latest: {...run, pull_requests: [{number: 1}]}});
-})().catch(error => {console.error(error); process.exitCode = 1;});
-"""
-        subprocess.run(["node", "-e", harness, script], check=True, timeout=10)
-
-    def test_retry_skips_superseded_pushes_and_test_failures(self):
-        workflow = Path(".github/workflows/ci-retry-infra.yml").read_text(encoding="utf-8")
-        retry_step = workflow.split("      - name: Retry after CI has finished\n", 1)[1]
-        script = dedent(retry_step.split("          script: |\n", 1)[1])
-        harness = """
-const assert = require('node:assert/strict');
-const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-const retry = new AsyncFunction('github', 'context', 'core', process.argv[1]);
-async function scenario(event, branch, attempt, lines, expected, failedStep = 'Run gameplay groups',
-                        jobConclusion = 'failure', annotations = [], superseded = false) {
-  const head = { id: 9, owner: { login: 'author' } };
-  const run = { id: 1, event, head_branch: branch, head_sha: 'old', head_repository: head,
-                status: 'completed', conclusion: 'failure', run_attempt: attempt };
-  let retried = 0;
-  const github = { paginate: (method, args) => method(args), rest: {
-    checks: { listAnnotations: ({ check_run_id }) => {
-      assert.equal(check_run_id, 4);
-      return annotations;
-    } },
-    pulls: { list: () => [{ state: 'open', draft: false, head: { repo: head, sha: 'old' },
-                            base: { ref: 'master' }, number: 2 }] },
-    actions: {
-      getWorkflowRun: () => ({ data: run }),
-      listWorkflowRuns: () => ({ data: { workflow_runs: superseded ? [{ id: 2, head_repository: head }] : [] } }),
-      listJobsForWorkflowRunAttempt: () => [{ id: 3, name: 'Tests (first)', conclusion: jobConclusion,
-        check_run_url: 'https://api.github.com/repos/org/repo/check-runs/4',
-        steps: [{ name: 'Run gameplay groups', conclusion: null },
-                ...(failedStep ? [{ name: failedStep, conclusion: 'failure' }] : [])] }],
-      downloadJobLogsForWorkflowRun: async () => {
-        if (lines === null) throw Object.assign(new Error('Logs unavailable'), { status: 404 });
-        return { data: lines.map(line => '2026-11-29T00:00:00Z ' + line).join('\\n') };
-      },
-      reRunWorkflowFailedJobs: ({ run_id }) => { assert.equal(run_id, run.id); retried++; }
-    }
-  }};
-  await retry(github, { repo: {}, payload: { workflow_run: run } }, { info() {} });
-  assert.equal(retried, expected);
-}
-(async () => {
-  const shutdown = '##[error]The runner has received a shutdown signal.';
-  const setup = '##[error]Gameplay setup overran before tests started.';
-  await scenario('push', 'master', 1, [shutdown], 1);
-  await scenario('push', 'master', 1, [setup], 1);
-  await scenario('push', 'master', 1,
-    ["##[error]The action 'Lane first' has timed out after 6 minutes."], 1, 'Lane first');
-  await scenario('push', 'master', 1,
-    ["##[error]The action 'Run gameplay groups' has timed out after 30 minutes."], 0);
-  await scenario('push', 'master', 1, [shutdown, '  Failed Example [1 s]'], 0);
-  await scenario('push', 'master', 1, [shutdown, 'first / full: wall-clock timeout after 1800s'], 0);
-  const timeout = [{ annotation_level: 'failure', message: 'The job has exceeded the maximum execution time of 42m0s' }];
-  await scenario('push', 'master', 1, null, 1, null, 'cancelled', timeout);
-  await scenario('push', 'master', 1, null, 0, null, 'cancelled');
-  await scenario('push', 'master', 1, [], 1, null, 'timed_out');
-  await scenario('push', 'master', 1, ['  Failed Example [1 s]'], 0, null, 'cancelled', timeout);
-  await scenario('push', 'master', 1, ['first / full: wall-clock timeout after 1800s'], 0, null, 'timed_out');
-  await scenario('push', 'master', 1, [], 0, 'Run gameplay groups', 'timed_out');
-  await scenario('push', 'master', 2, null, 0, null, 'cancelled', timeout);
-  await scenario('push', 'master', 2, [setup], 0);
-  for (const [event, branch] of [['push', 'master'], ['push', 'staging'], ['pull_request', 'feature']])
-    await scenario(event, branch, 1, [shutdown], 0, null, 'failure', [], true);
-})().catch(error => { console.error(error); process.exitCode = 1; });
-"""
-        subprocess.run(["node", "-e", harness, script], check=True, timeout=10)
 
     def test_group_phases_share_the_configured_timeout(self):
         status, calls, _ = self.run_sequence([self.result(), self.result()], budget=100)

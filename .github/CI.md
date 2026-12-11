@@ -35,10 +35,9 @@ Queued shards check the YAML step on admission before downloading the runtime. A
 gameplay checks once a minute while the linter is pending. A confirmed YAML failure stops
 gameplay and skips the remaining validation steps.
 A failing preflight stops the gameplay matrix before it requests workers.
-On a failed first attempt, the completion job updates the label and evaluates the
-infrastructure retry on the same runner. Opening an issue allocates no runner
-for label maintenance. Changes to the label definitions on master sync them
-repository-wide, and maintainers can also dispatch Labels manually.
+Opening an issue allocates no runner for label maintenance. Changes to the label
+definitions on master sync them repository-wide, and maintainers can also
+dispatch Labels manually.
 
 [Labels](workflows/labels.yml) uses CI's requested event to run default-branch
 scripts. It checks the PR number, source repository, branch, commit and state
@@ -82,19 +81,9 @@ runner timeout starts after assignment. Paired groups share the 30-minute execut
 Open the failing job for logs and artifacts. Gameplay checkpoint artifacts
 preserve progress for long-running shards if the final log is unavailable.
 
-<!-- CMU14: document which failures qualify for an automatic retry. -->
-[CI follow-up](workflows/ci-retry-infra.yml) retries eligible
-infrastructure failures and GitHub-confirmed whole-job gameplay timeouts
-once. A failed gameplay step or recorded test failure blocks a whole-job
-timeout retry. Test execution timeouts and superseded PR runs are excluded.
-The retry starts only after GitHub marks CI complete. A run that remains stuck
-in cancellation needs manual attention.
-Required Checks still requires fresh passing evidence for the retried shard.
-The follow-up job applies `S: CI Failure` when the current PR revision fails
-Required Checks. A single sweep at 03:17 UTC removes resolved labels after
-verifying the latest attempt passed on the current revision. Pending or
-ambiguous runs keep their label. The required check itself updates immediately.
-
+<!-- CMU14: Required Checks is the CI verdict. -->
+If infrastructure fails, rerun the failed jobs manually in GitHub Actions.
+Required Checks verifies fresh passing evidence for each rerun shard.
 
 ## Releases
 

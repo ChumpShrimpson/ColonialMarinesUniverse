@@ -52,7 +52,7 @@ jobs:
               'S: Awaiting Changes': { color: 'd93f0b', description: 'Changes requested by review.' },
               'S: Approved': { color: '0e8a16', description: 'Approved by a trusted reviewer.' },
               'S: Merge Conflict': { color: 'b60205', description: 'Pull request has merge conflicts.' },
-              'S: CI Failure': { color: 'd93f0b', description: 'Required Checks failed.' }, // CMU14: owned by the CI follow-up workflow
+
               // 'S: Do Not Merge': { color: 'd93f0b', description: 'Blocked from merging.' }, // CMU14: keep the name already assigned to open pull requests.
               'Do Not Merge': { color: 'd93f0b', description: 'Blocked from merging.' },
 
@@ -267,11 +267,11 @@ jobs:
               }
 
               if (action === 'synchronize') {
-                // CMU14: CI Failure Label owns the CI verdict on pushes and completions.
+                // CMU14: clear the retired failure label along with stale review labels.
                 await remove(pr.number, [
                   'S: Approved',
                   'S: Awaiting Changes',
-                  // 'S: CI Failure',
+                  'S: CI Failure',
                 ]);
               }
 
