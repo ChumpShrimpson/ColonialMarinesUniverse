@@ -1,5 +1,6 @@
 using System.Numerics;
 using Content.Server.Movement.Components;
+using Content.Shared._RMC14.Movement;
 using Content.Shared._RMC14.Xenonids.Lunge;
 using Content.Shared.Throwing;
 using Robust.Shared.Map;
@@ -12,6 +13,8 @@ public sealed partial class CMUWarriorLungeOriginSystem : EntitySystem
 {
     private const float MaxCorrectionDistance = 1f;
     private static readonly TimeSpan MaxInputAge = TimeSpan.FromMilliseconds(150);
+    private static readonly TimeSpan ContactGrace = TimeSpan.FromMilliseconds(300);
+    private const float MaxMovementStep = 0.75f;
 
     [Dependency] private SharedMapSystem _maps = default!;
     [Dependency] private EntityLookupSystem _lookup = default!;
@@ -19,12 +22,54 @@ public sealed partial class CMUWarriorLungeOriginSystem : EntitySystem
     [Dependency] private SharedTransformSystem _transform = default!;
     [Dependency] private IGameTiming _timing = default!;
     [Dependency] private XenoLungeSystem _lunge = default!;
+    [Dependency] private SharedRMCLagCompensationSystem _lagCompensation = default!;
 
     private readonly HashSet<EntityUid> _obstacles = new();
 
     public override void Initialize()
     {
         SubscribeLocalEvent<XenoLungeComponent, CMUGetLungeOriginEvent>(OnGetLungeOrigin);
+        SubscribeLocalEvent<LagCompensationComponent, CMUGetLungeGraceEvent>(OnGetLungeGrace);
+    }
+
+    private void OnGetLungeGrace(Entity<LagCompensationComponent> target, ref CMUGetLungeGraceEvent args)
+    {
+        var transform = Transform(target);
+        if (transform.MapID != args.Aim.MapId ||
+            (transform.ParentUid != transform.GridUid && transform.ParentUid != transform.MapUid))
+            return;
+
+        // Find the closest recent server pose to the validated aim. Discard history across
+        // grid changes or sudden jumps so a teleport cannot leave a grabbable target behind.
+        var cutoff = (_physics.EffectiveCurTime ?? _timing.CurTime) - ContactGrace;
+        var parent = transform.ParentUid;
+        var aim = _transform.ToCoordinates(parent, args.Aim).Position;
+        var bestSquared = _lagCompensation.MarginTiles * _lagCompensation.MarginTiles;
+        Vector2? previous = null;
+        foreach (var (time, position, angle) in target.Comp.Positions)
+        {
+            if (time < cutoff)
+                continue;
+
+            if (position.EntityId != parent ||
+                previous is { } last && Vector2.DistanceSquared(last, position.Position) > MaxMovementStep * MaxMovementStep)
+            {
+                args.Pose = null;
+                bestSquared = _lagCompensation.MarginTiles * _lagCompensation.MarginTiles;
+            }
+
+            previous = position.Position;
+            if (position.EntityId != parent)
+                continue;
+
+            var distance = Vector2.DistanceSquared(position.Position, aim);
+            if (distance > bestSquared)
+                continue;
+
+            bestSquared = distance;
+            args.Pose = new Robust.Shared.Physics.Transform(_transform.ToMapCoordinates(position).Position,
+                _transform.GetWorldRotation(parent) + angle);
+        }
     }
 
     private void OnGetLungeOrigin(Entity<XenoLungeComponent> warrior, ref CMUGetLungeOriginEvent args)

@@ -29,7 +29,7 @@ public sealed partial class CMUWarriorLungeSystem : EntitySystem
     [Dependency] private XenoSystem _xeno = default!;
 
     private readonly HashSet<EntityUid> _nearLunge = new();
-    private readonly List<(Entity<XenoActiveLungeComponent> Warrior, ThrownItemComponent Flight, EntityUid? Target)> _impacts = new();
+    private readonly List<(Entity<XenoActiveLungeComponent> Warrior, ThrownItemComponent Flight, EntityUid? Target, bool Grace)> _impacts = new();
 
     public override void Initialize()
     {
@@ -64,7 +64,7 @@ public sealed partial class CMUWarriorLungeSystem : EntitySystem
             // Include enemies moving into reach from outside the original lunge path.
             var maxTranslation = _config.GetCVar(CVars.MaxLinVelocity) / _timing.TickRate;
             _lookup.GetEntitiesInRange(lunge.Origin.MapId, lunge.Origin.Position,
-                lunge.Range + maxTranslation + XenoLungeSystem.LandingReach,
+                lunge.Range + maxTranslation + XenoLungeSystem.GraceReach,
                 _nearLunge, LookupFlags.Dynamic | LookupFlags.Approximate);
             foreach (var target in _nearLunge)
             {
@@ -129,24 +129,62 @@ public sealed partial class CMUWarriorLungeSystem : EntitySystem
                 first = target;
             }
 
+            // A real collision always wins. Only the selected enemy can receive a grace
+            // hit, and only while this substep is crossing their recent position.
+            var grace = first == null && _net.IsServer && step.TargetStarts.ContainsKey(lunge.Target) &&
+                CanGrabRecentPose(warrior, lunge, step, warriorEnd, end, lastFraction);
+            if (grace)
+                first = lunge.Target;
+
             step.TargetStarts.Clear();
             // Crossing new cover also ends eligibility for a later substep or landing grab.
             if (first != null || !_lunge.LungePathClear(step.Origin, end, warrior, warrior))
-                _impacts.Add(((warrior, lunge), thrown, first));
+                _impacts.Add(((warrior, lunge), thrown, first, grace));
         }
 
         // Resolving a grab removes its ThrownItemComponent and can interrupt another throw.
-        foreach (var (warrior, flight, target) in _impacts)
+        foreach (var (warrior, flight, target, grace) in _impacts)
         {
             if (!_lunge.IsCurrentLunge(warrior, flight))
                 continue;
 
             if (target is { } victim)
-                _lunge.TryFinishSweptLunge(warrior, flight, victim);
+                _lunge.TryFinishSweptLunge(warrior, flight, victim, grace);
             else if (_net.IsServer)
                 RemCompDeferred<XenoActiveLungeComponent>(warrior);
         }
         _impacts.Clear();
+    }
+
+    private bool CanGrabRecentPose(EntityUid warrior, XenoActiveLungeComponent lunge, CMUWarriorLungeStepComponent step,
+        PhysicsTransform warriorEnd, MapCoordinates end, float lastFraction)
+    {
+        var target = lunge.Target;
+        var origin = lunge.Origin;
+        if (!CanSweepTarget(warrior, target) || !origin.InRange(lunge.TargetCoordinates, lunge.Range))
+            return false;
+
+        var live = _transform.GetMapCoordinates(target);
+        if (!end.InRange(live, XenoLungeSystem.GraceReach))
+            return false;
+
+        var sample = new CMUGetLungeGraceEvent(lunge.TargetCoordinates);
+        RaiseLocalEvent(target, ref sample);
+        if (sample.Pose is not { } pose)
+            return false;
+
+        // Test the original dash against the recorded hitbox without moving either entity.
+        var fraction = LungeContactFraction(warrior, step.WarriorStart, warriorEnd, target, pose, pose);
+        if (!float.IsFinite(fraction) || fraction > lastFraction)
+            return false;
+
+        var atHit = new MapCoordinates(Vector2.Lerp(step.Origin.Position, end.Position, fraction), end.MapId);
+        var recorded = new MapCoordinates(pose.Position, end.MapId);
+        return origin.InRange(atHit, lunge.Range) &&
+            _lunge.LungePathClear(step.Origin, end, warrior, target) &&
+            _lunge.LungePathClear(atHit, recorded, warrior, target) &&
+            _lunge.LungePathClear(recorded, live, warrior, target) &&
+            _lunge.LungePathClear(end, live, warrior, target);
     }
 
     private bool CanSweepTarget(EntityUid warrior, EntityUid target)

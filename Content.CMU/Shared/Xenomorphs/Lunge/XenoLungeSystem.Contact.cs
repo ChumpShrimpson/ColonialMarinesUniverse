@@ -10,6 +10,7 @@ namespace Content.Shared._RMC14.Xenonids.Lunge;
 public sealed partial class XenoLungeSystem
 {
     public const float LandingReach = 1.25f;
+    internal const float GraceReach = 2f;
     [Dependency] private SharedInteractionSystem _interaction = default!;
 
     public bool IsCurrentLunge(Entity<XenoActiveLungeComponent> warrior, ThrownItemComponent flight)
@@ -18,11 +19,12 @@ public sealed partial class XenoLungeSystem
             !flight.Landed && _mobState.IsAlive(warrior) && !HasComp<StunnedComponent>(warrior);
     }
 
-    public void TryFinishSweptLunge(Entity<XenoActiveLungeComponent> warrior, ThrownItemComponent flight, EntityUid target)
+    public void TryFinishSweptLunge(Entity<XenoActiveLungeComponent> warrior, ThrownItemComponent flight, EntityUid target, bool grace)
     {
         if (!IsCurrentLunge(warrior, flight) || TerminatingOrDeleted(target) ||
+            grace && (_net.IsClient || target != warrior.Comp.Target) ||
             !_xeno.CanAbilityAttackTarget(warrior, target) ||
-            !_transform.GetMapCoordinates(warrior).InRange(_transform.GetMapCoordinates(target), LandingReach))
+            !_transform.GetMapCoordinates(warrior).InRange(_transform.GetMapCoordinates(target), grace ? GraceReach : LandingReach))
             return;
 
         if (_net.IsClient)

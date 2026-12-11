@@ -1,5 +1,6 @@
 using System.Numerics;
 using Content.IntegrationTests.Fixtures;
+using Content.Server.Movement.Components;
 using Content.Shared._RMC14.Xenonids.Lunge;
 using Content.Shared.Movement.Pulling.Components;
 using Content.Shared.Throwing;
@@ -207,6 +208,55 @@ public sealed class CMUWarriorLungeTest : GameTest
                 Is.EqualTo(shouldGrab ? victim : (EntityUid?) null));
             Assert.That(SEntMan.HasComponent<XenoLungeStunnedComponent>(victim), Is.EqualTo(shouldGrab));
             Assert.That(transform.GetMapCoordinates(victim), Is.EqualTo(transform.ToMapCoordinates(victimEnd)));
+        });
+    }
+
+    [TestCase(250, 1.5f, false, false, true)]
+    [TestCase(450, 1.5f, false, false, false)]
+    [TestCase(250, 2.2f, false, false, false)]
+    [TestCase(250, 1.5f, true, false, false)]
+    [TestCase(250, 1.5f, false, true, false)]
+    public async Task GraceRequiresRecentMovementAndClearReach(int ageMs, float distance, bool teleport, bool wall, bool shouldGrab)
+    {
+        var map = await Pair.CreateTestMap();
+        await Server.WaitAssertion(() =>
+        {
+            var transform = Server.System<SharedTransformSystem>();
+            var maps = Server.System<SharedMapSystem>();
+            for (var x = 0; x <= 3; x++)
+            for (var y = -3; y <= 1; y++)
+                maps.SetTile(map.Grid, new Vector2i(x, y), map.Tile.Tile);
+            var origin = map.GridCoords.Offset(new Vector2(0.5f, 0.5f));
+            var aim = origin.Offset(new Vector2(2f, 0));
+            var warrior = SEntMan.SpawnAtPosition("CMXenoWarrior", origin);
+            var marine = SEntMan.SpawnAtPosition("CMMobHuman", aim);
+            Lunge(warrior, marine);
+
+            // Give the selected marine a known trail ending off the dash line.
+            var live = aim.Offset(new Vector2(0, -distance));
+            transform.SetCoordinates(marine, live);
+            var history = SEntMan.GetComponent<LagCompensationComponent>(marine).Positions;
+            history.Clear();
+            var steps = teleport ? 1 : 8;
+            for (var i = 0; i <= steps; i++)
+            {
+                var fraction = (float) i / steps;
+                var time = SGameTiming.CurTime - TimeSpan.FromMilliseconds(ageMs * (1 - fraction));
+                history.Enqueue((time, aim.Offset(new Vector2(0, -distance * fraction)), Angle.Zero));
+            }
+            if (wall)
+                SEntMan.SpawnAtPosition("CMWallMetal", aim.Offset(-Vector2.UnitY));
+
+            var before = new PhysicsUpdateBeforeSolveEvent(false, 1f / 30f);
+            SEntMan.EventBus.RaiseEvent(EventSource.Local, ref before);
+            transform.SetCoordinates(warrior, aim);
+            var after = new PhysicsUpdateAfterSolveEvent(false, 1f / 30f);
+            SEntMan.EventBus.RaiseEvent(EventSource.Local, ref after);
+
+            Assert.That(SEntMan.GetComponent<PullerComponent>(warrior).Pulling,
+                Is.EqualTo(shouldGrab ? marine : (EntityUid?) null));
+            Assert.That(SEntMan.HasComponent<XenoLungeStunnedComponent>(marine), Is.EqualTo(shouldGrab));
+            Assert.That(transform.GetMapCoordinates(marine), Is.EqualTo(transform.ToMapCoordinates(live)));
         });
     }
 
