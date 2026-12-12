@@ -2,6 +2,7 @@ using Content.IntegrationTests.Fixtures;
 using Content.Shared._RMC14.Smoke;
 using Content.Shared._RMC14.Xenonids.Neurotoxin;
 using Content.Shared.Trigger.Components.Effects;
+using Robust.Shared.Prototypes;
 
 namespace Content.IntegrationTests.CMU14.Weapons;
 
@@ -17,7 +18,8 @@ public sealed class CMURDG17PoisonSmokeTest : GameTest
             Assert.That(SComp<SpawnOnTriggerComponent>(grenade).Proto.ToString(), Is.EqualTo("CMUSmokePoisonGrenade"));
 
             var smoke = SSpawnAtPosition("CMUSmokePoisonGrenade", map.GridCoords);
-            Assert.That(SComp<EvenSmokeComponent>(smoke).Spawn.ToString(), Is.EqualTo("CMUSmokePoisonGrenade"));
+            var smokeSpawn = SComp<EvenSmokeComponent>(smoke).Spawn;
+            Assert.That(smokeSpawn, Is.EqualTo(new EntProtoId("CMUSmokePoisonGrenade")));
             Assert.That(
                 SComp<NeurotoxinInjectorComponent>(smoke).ToxinDamage.DamageDict.GetValueOrDefault("Poison").Float(),
                 Is.EqualTo(15));
