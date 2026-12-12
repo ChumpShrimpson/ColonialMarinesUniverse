@@ -53,6 +53,17 @@
     accuracyMultiplierUnwielded: 0.65
   - type: GunDamageModifier
     multiplier: 1.1
+  - type: Scope
+    scopePopup: null
+    unScopePopup: null
+    canUseInsideContainer: true
+    canUseNightVision: true
+    zoomLevels:
+    - name: 2x
+      zoom: 1
+      offset: 14
+      allowMovement: true
+      doAfter: 0
   - type: AttachableHolder
     slots:
       rmc-aslot-barrel:
@@ -68,12 +79,6 @@
   - type: AttachableHolderVisuals
     offsets:
       rmc-aslot-barrel: 0.84, -0.02
-  - type: Scope
-    zoomLevels:
-    - zoom: 1
-      offset: 13
-      allowMovement: true
-      doAfter: 0
   - type: RMCWeaponDamageFalloff
     falloffMultiplier: 1
   - type: ItemSlots
@@ -92,9 +97,35 @@
 
 - type: entity
   parent: CMUWeaponRifleLW317
+  id: CMUWeaponRifleType317
+  name: Type-317 assault carbine
+  description: The LW-317's latest iteration. Cheaper and simpler to produce, it is mass produced in workshops in small factories in UPP Colonies for defense against pirates.
+  components:
+  - type: Gun
+    shotsPerBurst: 4
+    selectedMode: FullAuto
+    soundGunshot:
+      path: /Audio/CMU14/Weapons/DogWar/gun_lw317.ogg
+  - type: RMCSelectiveFire
+    recoilUnwielded: 3
+    scatterWielded: 10
+    scatterUnwielded: 12
+    baseFireRate: 5
+    burstScatterMult: 1
+    modifiers:
+      Burst:
+        fireDelay: 0.2331
+  - type: RMCWeaponAccuracy
+    accuracyMultiplier: 1.2
+    accuracyMultiplierUnwielded: 0.65
+  - type: GunDamageModifier
+    multiplier: 0.8
+
+- type: entity
+  parent: CMUWeaponRifleLW317
   id: CMUWeaponRifleLW317DMR
   name: LW-319 DMR
-  description: A modified LW-317 with a heavier barrel, made for long range engagements.
+  description: A modified LW-317 with a heavier barrel for sharpshooters and an integrated 4x optic.
   components:
   - type: Gun
     shotsPerBurst: 3
@@ -127,11 +158,36 @@
   - type: RMCWeaponDamageFalloff
     falloffMultiplier: 0
   - type: Scope
+    scopePopup: null
+    unScopePopup: null
+    canUseInsideContainer: true
+    canUseNightVision: true
     zoomLevels: !Clear
-    - zoom: 1.6
+    - name: 4x
+      zoom: 1.6
       offset: 14
       allowMovement: false
       doAfter: 0
+  - type: AttachableHolder
+    slots:
+      rmc-aslot-barrel:
+        locked: true
+        startingAttachable: RMCAttachmentExtendedBarrel
+        whitelist:
+          tags:
+          - RMCAttachmentExtendedBarrel
+      rmc-aslot-underbarrel:
+        locked: true
+        startingAttachable: RMCAttachmentVerticalGrip
+        whitelist:
+          tags:
+          - RMCAttachmentVerticalGrip
+      cmu-aslot-sling:
+        startingAttachable: AU14AttachmentTwoPointSling
+  - type: AttachableHolderVisuals
+    offsets:
+      rmc-aslot-barrel: 0.84, -0.02
+      rmc-aslot-underbarrel: 0.31, -0.283
 
 - type: entity
   parent: CMMagazineRifleBase
